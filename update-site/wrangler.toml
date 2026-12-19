@@ -1,0 +1,10 @@
+# Phone Mirror: where the app checks for updates (pm.readkuru.com/latest.json). Only static files, no code.
+name = "phone-mirror-updates"
+compatibility_date = "2025-09-01"
+workers_dev = false
+routes = [
+  { pattern = "pm.readkuru.com", custom_domain = true },
+]
+
+[assets]
+directory = "./public"

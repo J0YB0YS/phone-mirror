@@ -1,0 +1,44 @@
+# Only the files listed with "!" go to GitHub. Everything else in this folder
+# (old Electron version, build output, installers, test scripts, logs) stays on this PC.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/LICENSE
+!/docs/
+!/tauri/
+!/vcam/
+!/update-site/
+!/publish.ps1
+!/make-icon.ps1
+
+# Rust build output and generated files
+/tauri/target/
+/tauri/gen/
+/tauri/run-test.ps1
+
+# virtual camera helper: only its source
+/vcam/*
+!/vcam/vcam.py
+!/vcam/vcam.spec
+!/vcam/requirements.txt
+!/vcam/LICENSE
+
+# update site: config only, never the uploaded installers or Cloudflare cache
+/update-site/*
+!/update-site/wrangler.toml
+!/update-site/public/
+/update-site/public/*
+!/update-site/public/_headers
+!/update-site/public/robots.txt
+
+# secrets, just in case
+*.env
+.env*
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+.wrangler/
