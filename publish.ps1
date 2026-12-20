@@ -1,4 +1,4 @@
-# Builds Phone Mirror (Rust), the installer, the virtual camera part, refreshes PhoneMirror-Setup.zip on the Desktop,
+# Builds Phone Mirror (Rust), the installer, the virtual camera part,
 # and publishes everything to pm.readkuru.com so every installed copy updates itself.
 #   -NoDeploy : build only
 param([switch]$NoDeploy, [switch]$SkipVcam)
@@ -27,7 +27,7 @@ Get-Process "Phone Mirror" -ErrorAction SilentlyContinue | Where-Object { $_.Pat
 Copy-Item -Force (Join-Path $tauri 'target\release\phone-mirror.exe') (Join-Path $stage 'Phone Mirror.exe')
 if (-not (Test-Path (Join-Path $stage 'scrcpy\scrcpy.exe'))) { Copy-Item -Recurse -Force (Join-Path $proj 'app\scrcpy') (Join-Path $stage 'scrcpy') }
 
-# 2. installer + the zip on the Desktop for sharing
+# 2. installer
 $iscc = Join-Path $env:LOCALAPPDATA 'KURU-build\InnoSetup\ISCC.exe'
 Push-Location $tauri
 & $iscc /Q "/DAppVer=$ver" installer.iss
