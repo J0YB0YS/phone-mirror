@@ -34,10 +34,6 @@ Push-Location $tauri
 if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 Pop-Location
 $setup = Join-Path $proj 'dist\PhoneMirror-Setup.exe'
-$zip = Join-Path ([Environment]::GetFolderPath('Desktop')) 'PhoneMirror-Setup.zip'
-if (Test-Path $zip) { Remove-Item -Force $zip }
-Compress-Archive -Path $setup -DestinationPath $zip -CompressionLevel Optimal
-Copy-Item -Force $zip (Join-Path $proj 'PhoneMirror-Setup.zip')
 
 # 3. the virtual camera part, split in pieces under 24 MB (Cloudflare's limit per file is 25 MB)
 New-Item -ItemType Directory -Force $pub | Out-Null
