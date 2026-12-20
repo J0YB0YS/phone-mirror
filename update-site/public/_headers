@@ -1,4 +1,6 @@
 /latest.json
   Cache-Control: no-store
+/latest.sig
+  Cache-Control: no-store
 /*
   X-Robots-Tag: noindex

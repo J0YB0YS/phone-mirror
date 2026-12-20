@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod win;
+mod updsig;
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -784,7 +785,15 @@ fn newer(a: &str, b: &str) -> bool {
     for i in 0..3 { let (m, n) = (*x.get(i).unwrap_or(&0), *y.get(i).unwrap_or(&0)); if m != n { return m > n; } }
     false
 }
-fn get_json(url: &str) -> Option<Value> { ureq::get(url).timeout(Duration::from_secs(20)).call().ok()?.into_string().ok().and_then(|s| serde_json::from_str(&s).ok()) }
+fn get_text(url: &str) -> Option<String> { ureq::get(url).timeout(Duration::from_secs(20)).call().ok()?.into_string().ok() }
+// latest.json is only trusted if latest.sig is a valid signature of its exact bytes (see updsig.rs)
+fn get_manifest() -> Option<Value> {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let body = get_text(&format!("{UPDATE_URL}?t={t}"))?;
+    let sig = get_text(&format!("{}/latest.sig?t={t}", base_url()))?;
+    if !updsig::verify(body.as_bytes(), &sig) { return None; }
+    serde_json::from_str(&body).ok()
+}
 fn get_bytes(url: &str) -> Option<Vec<u8>> {
     let r = ureq::get(url).timeout(Duration::from_secs(600)).call().ok()?;
     let mut v = vec![]; r.into_reader().read_to_end(&mut v).ok()?; Some(v)
@@ -796,7 +805,7 @@ fn check_update() {
     { let a = app(); if a.upd.busy { return; } if a.upd.ready.is_some() { drop(a); maybe_apply_update(); return; } }
     app().upd.busy = true;
     let r = (|| -> Option<()> {
-        let j = get_json(&format!("{UPDATE_URL}?t={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()))?;
+        let j = get_manifest()?;
         // the virtual camera part updates by itself too, if it's installed
         if vcam_dir().join("vcam.exe").exists() {
             let have = std::fs::read_to_string(vcam_dir().join("version.txt")).unwrap_or_default();
@@ -854,7 +863,7 @@ fn install_vcam(user: bool) {
     push();
     thread::spawn(move || {
         let ok = (|| -> Option<()> {
-            let j = get_json(&format!("{UPDATE_URL}?v=1"))?;
+            let j = get_manifest()?;
             let v = &j["vcam"];
             let mut data: Vec<u8> = vec![];
             for part in v["parts"].as_array()? { data.extend(get_bytes(&format!("{}/{}", base_url(), part.as_str()?))?); }

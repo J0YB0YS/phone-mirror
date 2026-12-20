@@ -42,3 +42,4 @@
 *.jks
 *.keystore
 .wrangler/
+*.dpapi

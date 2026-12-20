@@ -73,6 +73,22 @@ if ((Get-Item $setup).Length -gt 25MB) { throw "installer is too big for Cloudfl
 [ordered]@{ version = $ver; setup = $sname; sha256 = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower(); vcam = $vcam } | ConvertTo-Json -Depth 5 | Set-Content -Encoding ASCII $vjson
 "setup {0:N1} MB" -f ((Get-Item $setup).Length / 1MB)
 
+# 5. sign latest.json. The app ignores any update whose latest.sig doesn't match the public key built into it.
+#    The private key is encrypted with this Windows account (DPAPI) and never leaves this PC.
+$signer = Join-Path $tauri 'target\release\sign-update.exe'
+$keyFile = Join-Path $env:APPDATA 'Phone Mirror Signing\update-key.dpapi'
+if (-not (Test-Path $keyFile)) { throw "signing key not found: $keyFile" }
+Add-Type -AssemblyName System.Security
+$seed = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($keyFile), $null, 'CurrentUser')
+$sig = (-join ($seed | ForEach-Object { $_.ToString('x2') })) | & $signer sign $vjson
+[Array]::Clear($seed, 0, $seed.Length)
+if ($LASTEXITCODE -ne 0 -or -not $sig) { throw "signing failed" }
+$sigFile = Join-Path $pub 'latest.sig'
+Set-Content -NoNewline -Encoding ASCII $sigFile $sig.Trim()
+& $signer verify $vjson $sigFile | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "signature check failed" }
+"signed latest.json"
+
 if ($NoDeploy) { "BUILT $ver (not published)"; exit 0 }
 # wrangler: $env:WRANGLER if set, else the copy inside the KURU project next to this folder, else npx
 $wr = $env:WRANGLER

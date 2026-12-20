@@ -73,7 +73,7 @@ Phone --USB / Wi-Fi (adb)--> scrcpy --> window on your PC
 
 `vcam/` is a small Python helper that decodes the phone camera's video on the GPU and sends it to the OBS Virtual Camera. It's only downloaded when someone turns the virtual camera on, which keeps the installer small.
 
-`update-site/` is a static Cloudflare site with `latest.json` and the installer. The app checks the SHA-256 hash of every update before installing it.
+`update-site/` is a static Cloudflare site with `latest.json` and the installer. Every `latest.json` is signed with an Ed25519 key that only exists on the developer's PC, and the app has the public key built in. If the signature or the SHA-256 hash of a download doesn't match, the update is ignored, so even someone who took over the update site couldn't push their own files.
 
 Your screen and camera stay on your computer. The app only goes online to check for updates.
 
