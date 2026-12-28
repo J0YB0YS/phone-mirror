@@ -35,6 +35,7 @@ function patch(el, html) {
 }
 
 function statusOf(p) {
+  if (p.kind === 'ios' && !p.running && S.ios && S.ios.ready) return { dot: 'on', text: t('iosReady') };
   if (p.running) return { dot: 'run', text: p.mode === 'camera' ? t('stCam') : t('stRun') };
   if (p.status === 'on') return { dot: 'on', text: t('stOn') };
   if (p.status === 'unauth') return { dot: 'unauth', text: t('stUnauth') };
@@ -90,7 +91,41 @@ function pickCam(cams, facing) {
   return c[0] || null;
 }
 
+// ---------- iPhone ----------
+function iosGo(p) {
+  const i = S.ios || {};
+  if (p.running) return `<button class="btn red go" id="goBtn">${t('stopShow')}</button>`;
+  if (!i.fw) return '';
+  if (i.ready) return `<button class="btn pri go" disabled>${t('iosFromPhone')}</button>`;
+  return `<button class="btn pri go" id="goBtn">${t('iosGetReady')}</button>`;
+}
+function iosHtml(p) {
+  const s = p.settings, i = S.ios || {};
+  let top = '';
+  if (!i.have) top = `<div class="err">${t('iosMissing')}</div>`;
+  else if (i.pin) top = `<div class="iospin"><div>${t('iosPinT')}</div><b class="ltr">${esc(i.pin)}</b><small>${t('iosPinS')}</small></div>`;
+  else if (i.needHevc) top = `<div class="hint">${t('iosHevc')}</div>`;
+  else if (p.running) top = `<div class="hint ok">${i.link === 'usb' ? t('iosOnUsb') : t('iosOnWifi')}</div>`;
+  else if (!i.fw) top = `<div class="hint"><b>${t('iosFwT')}</b><br>${t('iosFwP')}<br><button class="btn pri" data-act="iosFw" style="margin-top:10px" ${i.fwJob ? 'disabled' : ''}>${i.fwJob ? t('iosFwWait') : t('iosAllow')}</button></div>`;
+  const how = p.running || !i.fw ? '' : `<div class="sec full"><h4>${t('iosHowT')}</h4>
+      <ol class="steps">${[1, 2, 3].map(n => `<li><span class="n">${n}</span>${t('ios' + n)}</li>`).join('')}</ol>
+      <div class="note">${i.cable ? t('iosCable') : i.usb ? t('iosHotspot') : t('iosWifi')}</div></div>`;
+  return `${top}<div class="grid">
+    ${how}
+    <div class="sec"><h4>${t('sound')}</h4>${seg('data-k', 'audio', s.audio === 'phone' ? 'phone' : 'pc', [['pc', t('sPc')], ['phone', t('iosMute')]])}<div class="mh">${t('iosSound')}</div></div>
+    <div class="sec"><h4>${t('quality')}</h4>${seg('data-k', 'size', ['1440', '1080'].includes(s.size) ? s.size : '0', [['0', t('best')], ['1440', '1440'], ['1080', '1080']])}${seg('data-k', 'fps', s.fps, [['60', t('fps', 60)], ['120', t('fps', 120)]])}
+      <div class="mh">${t('iosQual')}</div></div>
+    <div class="sec full"><h4>${t('windowSec')}</h4>
+      ${tog('data-t', 'onTop', s.onTop, t('onTop'))}
+      ${tog('data-t', 'fullscreen', s.fullscreen, t('fullscreen'), t('iosFull'))}
+      ${tog('data-t', 'borderless', s.borderless, t('borderless'))}
+    </div>
+    <div class="sec full">${tog('data-p', 'autoMirror', p.autoMirror, t('iosAuto'), t('iosAutoSub'))}</div>
+  </div>`;
+}
+
 function goButton(p, tab) {
+  if (p.kind === 'ios') return iosGo(p);
   const ready = p.status === 'on';
   if (p.running && p.mode === tab) return `<button class="btn red go" id="goBtn">${t('stopShow')}</button>`;
   if (p.running) return `<button class="btn pri go" id="goBtn">${tab === 'camera' ? t('toCam') : t('toScreen')}</button>`;
@@ -212,13 +247,13 @@ function mainHtml() {
       <div class="pill ${st.dot}"><span class="dot ${st.dot}"></span>${st.text}${mn && mn !== p.name ? ` <span class="mdl">· ${esc(mn)}</span>` : ''}</div></div>
     ${goButton(p, tab)}
   </div>
-  <div class="tabs">
+  ${p.kind === 'ios' ? '' : `<div class="tabs">
     <button class="${tab === 'screen' ? 'on' : ''}" data-tab="screen">${SCREEN_SVG}${t('tabScreen')}${p.running && p.mode === 'screen' ? '<span class="live"></span>' : ''}</button>
     <button class="cam ${tab === 'camera' ? 'on' : ''}" data-tab="camera">${CAM_SVG}${t('tabCamera')}${p.running && p.mode === 'camera' ? '<span class="live"></span>' : ''}</button>
-  </div>
+  </div>`}
   ${p.error ? `<div class="err">${esc(p.error)}</div>` : ''}
   ${p.status === 'unauth' ? `<div class="hint">${t('allowHint')}</div>` : ''}
-  ${tab === 'camera' ? cameraHtml(p) : screenHtml(p)}
+  ${p.kind === 'ios' ? iosHtml(p) : tab === 'camera' ? cameraHtml(p) : screenHtml(p)}
   <div class="foot"><button class="btn red" data-del="${esc(p.serial)}">${t('delPhone')}</button></div>`;
 }
 
@@ -246,6 +281,7 @@ function modalHtml() {
     if (!S.ignored.length) h += `<div class="none">${t('noIgnored')}</div>`;
     for (const f of S.ignored) h += `<div class="li"><div class="nm">${esc(f.name)}<div class="sub">${f.status === 'off' ? t('isOff') : t('isOn')}</div></div>
       <button class="btn sec" data-unign="${esc(f.serial)}">${t('bringBack')}</button></div>`;
+    if (S.ios && S.ios.have && !S.phones.some(p => p.kind === 'ios')) h += `<div class="mh">iPhone</div><div class="li"><div class="nm">iPhone<div class="sub">${t('iosAddP')}</div></div><button class="btn pri" data-act="iosAdd">${t('save')}</button></div>`;
     h += `<div class="mh">${t('wifiT')}</div><div class="note">${t('wifiNote')}</div>
       <div class="wifi"><input class="field ltr" id="wPair" placeholder="Pairing: 192.168.1.5:37000"><input class="field ltr" id="wCode" placeholder="Code" maxlength="8"></div>
       <div class="wifi" style="margin-top:8px"><input class="field ltr" id="wConn" placeholder="IP & Port: 192.168.1.5:41000"><button class="btn pri" data-act="wifi" ${wifiBusy ? 'disabled' : ''}>${wifiBusy ? '…' : t('connect')}</button></div>
@@ -316,6 +352,8 @@ document.addEventListener('click', e => {
     else if (d.act === 'wifi') doWifi();
     else if (d.act === 'recam' && sel) { pm.cameras(sel); }
     else if (d.act === 'vcam') { pm.vcamInstall(); }
+    else if (d.act === 'iosFw') { pm.iosFirewall(); }
+    else if (d.act === 'iosAdd') { pm.iosAdd(); toast(t('phoneSaved')); closeModal(); }
     else if ((d.act === 'rotL' || d.act === 'rotR') && sel) {
       const p = S.phones.find(x => x.serial === sel); if (!p) return;
       const r = (((+p.cam.rot || 0) + (d.act === 'rotR' ? 90 : -90)) % 360 + 360) % 360;
@@ -341,7 +379,7 @@ document.addEventListener('click', e => {
   }
   if (d.k) {
     if (String(p.settings[d.k]) === d.v) return;
-    p.settings[d.k] = d.v; render(); pm.setSettings(p.serial, { [d.k]: d.v }); toast(liveScreen ? t('applied') : t('saved')); return;
+    p.settings[d.k] = d.v; render(); pm.setSettings(p.serial, { [d.k]: d.v }); toast(liveScreen && !(p.kind === 'ios' && d.k !== 'audio') ? t('applied') : t('saved')); return;
   }
   if (d.t) { p.settings[d.t] = !p.settings[d.t]; render(); pm.setSettings(p.serial, { [d.t]: p.settings[d.t] }); toast(liveScreen ? t('applied') : t('saved')); return; }
   if (d.p) { p.autoMirror = !p.autoMirror; render(); pm.setPhone(p.serial, { autoMirror: p.autoMirror }); toast(t('saved')); return; }

@@ -8,6 +8,7 @@
 !/docs/
 !/tauri/
 !/vcam/
+!/iphone/
 !/update-site/
 !/publish.ps1
 !/make-icon.ps1
@@ -23,6 +24,10 @@
 !/vcam/vcam.spec
 !/vcam/requirements.txt
 !/vcam/LICENSE
+
+# iPhone part: source only
+/iphone/target/
+/iphone/out/
 
 # update site: config only, never the uploaded installers or Cloudflare cache
 /update-site/*

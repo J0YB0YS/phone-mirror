@@ -27,6 +27,18 @@ Get-Process "Phone Mirror" -ErrorAction SilentlyContinue | Where-Object { $_.Pat
 Copy-Item -Force (Join-Path $tauri 'target\release\phone-mirror.exe') (Join-Path $stage 'Phone Mirror.exe')
 if (-not (Test-Path (Join-Path $stage 'scrcpy\scrcpy.exe'))) { Copy-Item -Recurse -Force (Join-Path $proj 'app\scrcpy') (Join-Path $stage 'scrcpy') }
 
+# 1b. the iPhone part (separate GPLv3 program, see iphone\README.md). Its receiver is built with MSYS2 (iphone\build-bridge.sh)
+$ios = Join-Path $proj 'iphone'
+Push-Location $ios
+cargo build --release 2>&1 | Select-Object -Last 2
+if ($LASTEXITCODE -ne 0) { throw "iPhone part build failed" }
+Pop-Location
+if (-not (Test-Path (Join-Path $ios 'out\airplay-bridge.exe'))) { throw "build the receiver first: iphone\build-bridge.sh" }
+$sios = Join-Path $stage 'iphone'
+Get-Process pm-iphone, airplay-bridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$stage*" } | Stop-Process -Force
+New-Item -ItemType Directory -Force $sios | Out-Null
+Copy-Item -Force (Join-Path $ios 'target\release\pm-iphone.exe'), (Join-Path $ios 'out\*'), (Join-Path $ios 'LICENSE'), (Join-Path $ios 'README.md') $sios
+
 # 2. installer
 $iscc = Join-Path $env:LOCALAPPDATA 'KURU-build\InnoSetup\ISCC.exe'
 Push-Location $tauri
@@ -43,7 +55,7 @@ $vcam = $old.vcam
 if (-not $SkipVcam) {
   $vdir = Join-Path $proj 'vcam'
   Push-Location $vdir
-  & .venv\Scripts\pyinstaller.exe --noconfirm --clean --onedir --name vcam --exclude-module cv2 --exclude-module tkinter vcam.py 2>&1 | Select-Object -Last 1
+  & .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --name vcam --exclude-module cv2 --exclude-module tkinter vcam.py 2>&1 | Select-Object -Last 1
   Pop-Location
   $vzip = Join-Path $env:TEMP 'vcam.zip'
   if (Test-Path $vzip) { Remove-Item -Force $vzip }
@@ -72,7 +84,7 @@ if ((Get-Item $setup).Length -gt 25MB) { throw "installer is too big for Cloudfl
 # 5. sign latest.json. The app ignores any update whose latest.sig doesn't match the public key built into it.
 #    The private key is encrypted with this Windows account (DPAPI) and never leaves this PC.
 $signer = Join-Path $tauri 'target\release\sign-update.exe'
-$keyFile = Join-Path $env:APPDATA 'Phone Mirror Signing\update-key.dpapi'
+$keyFile = Join-Path $proj '..\Phone Mirror Signing\update-key.dpapi'
 if (-not (Test-Path $keyFile)) { throw "signing key not found: $keyFile" }
 Add-Type -AssemblyName System.Security
 $seed = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($keyFile), $null, 'CurrentUser')
@@ -88,7 +100,12 @@ if ($LASTEXITCODE -ne 0) { throw "signature check failed" }
 if ($NoDeploy) { "BUILT $ver (not published)"; exit 0 }
 # wrangler: $env:WRANGLER if set, else the copy inside the KURU project next to this folder, else npx
 $wr = $env:WRANGLER
-if (-not $wr) { $k = Join-Path $proj '..\KURU\kuru\node_modules\.bin\wrangler.cmd'; if (Test-Path $k) { $wr = $k } }
+if (-not $wr) {
+  foreach ($k in @((Join-Path $proj '..\KURU\kuru\node_modules\.bin\wrangler.cmd'),
+                   (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KURU\kuru\node_modules\.bin\wrangler.cmd'))) {
+    if (Test-Path $k) { $wr = $k; break }
+  }
+}
 Push-Location $site
 if ($wr) { & $wr deploy 2>&1 | Select-Object -Last 8 } else { & npx --yes wrangler deploy 2>&1 | Select-Object -Last 8 }
 $code = $LASTEXITCODE

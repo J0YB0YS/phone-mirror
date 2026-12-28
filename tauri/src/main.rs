@@ -1,6 +1,7 @@
-// Phone Mirror: shows Android phone screens (or just their camera) on Windows. Rust + Tauri, uses scrcpy.
+// Phone Mirror: shows phone screens (or an Android phone's camera) on Windows. Rust + Tauri, uses scrcpy; iPhone: see ios.rs.
 #![windows_subsystem = "windows"]
 
+mod ios;
 mod win;
 mod updsig;
 
@@ -44,6 +45,7 @@ struct App {
     vcam_job: String,
     vcam_retries: HashMap<String, u32>,
     quitting: bool,
+    ios: ios::State,
 }
 
 static APP: OnceLock<Mutex<App>> = OnceLock::new();
@@ -99,6 +101,10 @@ fn tr(key: &str, a: &str) -> String {
         ("closed", false) => format!("The mirror closed (code {a})."), ("closed", true) => format!("نمایش بسته شد (کد {a})."),
         ("noVcam", false) => "Virtual camera needs OBS Studio (free) installed once: obsproject.com".into(),
         ("noVcam", true) => "دوربین مجازی به OBS Studio (رایگان) نیاز داره، یه بار نصبش کن: obsproject.com".into(),
+        ("iosPin", false) => format!("PIN for the iPhone: {a}"), ("iosPin", true) => format!("کد برای آیفون: {a}"),
+        ("iosPinBody", false) => "Type it on the iPhone. Only needed the first time.".into(), ("iosPinBody", true) => "روی آیفون بزنش. فقط بار اول لازمه.".into(),
+        ("iosHow", false) => "On the iPhone: Control Center, Screen Mirroring, Phone Mirror.".into(),
+        ("iosHow", true) => "روی آیفون: Control Center، بعد Screen Mirroring، بعد Phone Mirror.".into(),
         _ => key.into(),
     };
     s
@@ -167,18 +173,20 @@ fn obs_vcam_installed() -> bool {
 
 fn state_of(a: &App) -> Value {
     let mut list = order(a);
-    let live = |s: &String| if a.procs.contains_key(s) { 0 } else if a.devices.contains_key(s) { 1 } else { 2 };
+    let live = |s: &String| if a.procs.contains_key(s) || a.ios.client.as_ref() == Some(s) { 0 } else if a.devices.contains_key(s) { 1 } else { 2 };
     let ord = order(a);
     list.sort_by_key(|s| (live(s), ord.iter().position(|x| x == s).unwrap_or(999)));
     let phones: Vec<Value> = list.iter().filter_map(|s| {
         let p = &a.cfg["phones"][s];
         if p.is_null() { return None; }
         let pr = a.procs.get(s);
+        let ios_on = a.ios.client.as_ref() == Some(s);
         Some(json!({
+            "kind": if ios::is_ios(s) { "ios" } else { "android" },
             "serial": s, "name": p["name"], "model": p["model"], "autoMirror": p["autoMirror"].as_bool().unwrap_or(false),
             "settings": p["settings"], "cam": p["cam"], "cams": p["cams"], "tab": p["tab"].as_str().unwrap_or("screen"),
             "status": a.devices.get(s).map(|d| d.state.clone()).unwrap_or("off".into()),
-            "running": pr.is_some(), "mode": pr.map(|x| x.mode.clone()), "vcamOn": pr.map(|x| x.vcam).unwrap_or(false),
+            "running": pr.is_some() || ios_on, "mode": if ios_on { Some("screen".to_string()) } else { pr.map(|x| x.mode.clone()) }, "vcamOn": pr.map(|x| x.vcam).unwrap_or(false),
             "error": a.last_error.get(s).cloned().unwrap_or_default()
         }))
     }).collect();
@@ -193,7 +201,7 @@ fn state_of(a: &App) -> Value {
     json!({ "phones": phones, "fresh": fresh, "ignored": ignored_v, "notify": a.cfg["notify"], "startup": a.cfg["startup"],
             "guideShown": a.cfg["guideShown"].as_bool().unwrap_or(false), "lang": a.cfg["lang"], "version": VERSION,
             "camBusy": a.cam_busy.iter().collect::<Vec<_>>(), "vcamReady": vcam_exe().is_some(), "vcamJob": a.vcam_job,
-            "obsCam": obs_vcam_installed() })
+            "obsCam": obs_vcam_installed(), "ios": ios::json_of(a) })
 }
 
 fn push() {
@@ -213,6 +221,7 @@ fn poll_once() {
         let model = parts.iter().find_map(|p| p.strip_prefix("model:")).unwrap_or(parts[0]).replace('_', "-");
         now.insert(parts[0].to_string(), Dev { state: st.into(), model, name: String::new() });
     }
+    ios::poll(&mut now);
     // keep names we already know, ask the phone for new ones (outside the lock)
     let (prev, first) = { let a = app(); (a.devices.clone(), a.first_poll) };
     for (s, d) in now.iter_mut() {
@@ -236,7 +245,7 @@ fn poll_once() {
         for (s, d) in &now {
             if let Some(p) = phone(&mut a, s) {
                 let m = s_of(&p["model"]);
-                if m.len() < 8 && !d.model.is_empty() && d.model != *s { p["model"] = json!(d.model); }
+                if !ios::is_ios(s) && m.len() < 8 && !d.model.is_empty() && d.model != *s { p["model"] = json!(d.model); }
             }
         }
         a.devices = now;
@@ -257,7 +266,9 @@ fn on_connected(serial: &str, d: &Dev) {
     if !p.is_null() {
         let mode = if p["tab"] == "camera" { "camera" } else { "screen" }.to_string();
         let name = s_of(&p["name"]);
-        if p["autoMirror"] == true {
+        if ios::is_ios(serial) {
+            if app().ios.client.as_deref() != Some(serial) { notify(tr("connected", &name), tr("iosHow", ""), Some(Box::new(show_win))); }
+        } else if p["autoMirror"] == true {
             start_mirror(&s, &mode);
             notify(tr("connected", &name), tr("showing", ""), Some(Box::new(show_win)));
         } else {
@@ -272,6 +283,7 @@ fn on_connected(serial: &str, d: &Dev) {
 
 // ---------- the phone's cameras: ids, lenses (zoom range), video sizes, fps ----------
 fn list_cameras(serial: String) {
+    if ios::is_ios(&serial) { return; }
     {
         let mut a = app();
         if a.cam_busy.contains(&serial) || a.devices.get(&serial).map(|d| d.state != "on").unwrap_or(true) { return; }
@@ -464,6 +476,7 @@ fn dim_off(serial: &str) {
 
 // ---------- showing a phone ----------
 fn start_mirror(serial: &str, mode: &str) {
+    if ios::is_ios(serial) { ios::start(serial); return; }
     let mode = if mode == "camera" { "camera" } else { "screen" };
     let serial = serial.to_string();
     let (args, exe, vcam, port, zoom, dim, rot) = {
@@ -566,6 +579,7 @@ fn remember_geom(serial: &str) -> Option<Value> {
 }
 
 fn stop_mirror(serial: &str) {
+    if ios::is_ios(serial) { ios::stop(serial); return; }
     remember_geom(serial);
     let (pid, args, mode, s, vcam, port) = {
         let mut a = app();
@@ -678,6 +692,7 @@ fn change_settings(serial: &str, which: &str, patch: Value) {
         if let (Some(t), Some(pm)) = (p[key].as_object_mut(), patch.as_object()) { for (k, v) in pm { t.insert(k.clone(), v.clone()); } }
         let after = p[key].clone();
         save_cfg(&a);
+        if ios::is_ios(serial) { drop(a); ios::settings_changed(serial); push(); return; }
         let changed: Vec<(String, Value)> = patch.as_object().map(|m| m.keys().filter(|k| before[*k] != after[*k]).map(|k| (k.clone(), after[k].clone())).collect()).unwrap_or_default();
         (changed, a.procs.get(serial).map(|p| if p.vcam { "vcam".to_string() } else { p.mode.clone() }))
     };
@@ -746,9 +761,9 @@ fn update_tray() {
         for s in order(&a) {
             let Some(d) = a.devices.get(&s) else { continue };
             let name = s_of(&a.cfg["phones"][&s]["name"]);
-            items.push((format!("t:{s}"), if a.procs.contains_key(&s) { format!("close|{name}") } else { format!("show|{name}") }, d.state == "on"));
+            items.push((format!("t:{s}"), if a.procs.contains_key(&s) || a.ios.client.as_ref() == Some(&s) { format!("close|{name}") } else { format!("show|{name}") }, d.state == "on"));
         }
-        (items, !a.procs.is_empty())
+        (items, !a.procs.is_empty() || a.ios.client.is_some())
     };
     let Ok(menu) = Menu::new(h) else { return };
     if items.is_empty() { if let Ok(i) = MenuItem::with_id(h, "none", tr("none", ""), false, None::<&str>) { let _ = menu.append(&i); } }
@@ -764,6 +779,7 @@ fn update_tray() {
 }
 fn quit_app() {
     let pids: Vec<(String, u32, bool, u16)> = { let mut a = app(); a.quitting = true; a.procs.iter_mut().map(|(s, p)| { p.killed = true; (s.clone(), p.pid, p.vcam, p.port) }).collect() };
+    ios::quit();
     for (s, pid, vcam, port) in pids { if vcam { udp(port, "quit"); } win::kill(pid); dim_off(&s); }
     let ready = { let mut a = app(); if a.upd.ready.is_some() && !a.upd.installing { a.upd.installing = true; true } else { false } };
     if ready { install_update(false, true); }
@@ -828,9 +844,10 @@ fn maybe_apply_update() {
     let hidden = !handle().get_webview_window("main").map(|w| w.is_visible().unwrap_or(false)).unwrap_or(false);
     {
         let mut a = app();
-        if a.upd.ready.is_none() || a.quitting || a.upd.installing || !a.procs.is_empty() || win_busy { return; }
+        if a.upd.ready.is_none() || a.quitting || a.upd.installing || !a.procs.is_empty() || a.ios.client.is_some() || win_busy { return; }
         a.upd.installing = true;
     }
+    ios::quit();
     install_update(true, hidden);
     handle().exit(0);
 }
@@ -909,6 +926,7 @@ fn install_vcam(user: bool) {
       if let Some(b) = patch["autoMirror"].as_bool() { p["autoMirror"] = json!(b); }
       if let Some(t) = patch["tab"].as_str() { if t == "screen" || t == "camera" { p["tab"] = json!(t); } }
       save_cfg(&a); }
+    if ios::is_ios(&serial) { ios::settings_changed(&serial); ios::ensure(); }
     push();
 }
 #[tauri::command] fn reorder(list: Vec<String>) {
@@ -918,7 +936,10 @@ fn install_vcam(user: bool) {
       a.cfg["order"] = json!(o); save_cfg(&a); }
     push();
 }
+#[tauri::command] fn ios_firewall() { ios::allow_firewall(); }
+#[tauri::command] fn ios_add() { ios::add_wifi(); }
 #[tauri::command] fn save_phone(serial: String) {
+    if ios::is_ios(&serial) { ios::save(&serial); push(); return; }
     { let mut a = app();
       let d = a.devices.get(&serial).cloned().unwrap_or(Dev { state: "off".into(), model: String::new(), name: serial.clone() });
       let name: String = (if d.name.is_empty() { d.model.clone() } else { d.name.clone() }).chars().take(40).collect();
@@ -950,6 +971,7 @@ fn install_vcam(user: bool) {
     { let mut a = app();
       if let Some(m) = a.cfg["phones"].as_object_mut() { m.remove(&serial); }
       let mut o = order(&a); o.retain(|x| x != &serial); a.cfg["order"] = json!(o); save_cfg(&a); }
+    if ios::is_ios(&serial) { ios::ensure(); }
     push();
 }
 #[tauri::command] fn set_global(patch: Value) {
@@ -986,7 +1008,7 @@ fn main() {
     APP.set(Mutex::new(App {
         cfg, devices: HashMap::new(), procs: HashMap::new(), restart_to: HashMap::new(), last_error: HashMap::new(),
         first_poll: true, notified_new: HashSet::new(), cam_busy: HashSet::new(), last_geom: HashMap::new(),
-        upd: Upd::default(), vcam_job: String::new(), vcam_retries: HashMap::new(), quitting: false,
+        upd: Upd::default(), vcam_job: String::new(), vcam_retries: HashMap::new(), quitting: false, ios: Default::default(),
     })).ok();
     let hidden_start = std::env::args().any(|a| a == "--hidden");
     let updated = std::env::args().any(|a| a == "--updated");
@@ -994,7 +1016,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|_, _, _| show_win()))
         .invoke_handler(tauri::generate_handler![get_state, start, stop, set_settings, set_cam, cameras, vcam_install, set_phone, reorder,
-            save_phone, ignore, unignore, remove_phone, set_global, set_lang, guide_seen, win_action, wifi])
+            save_phone, ignore, unignore, remove_phone, set_global, set_lang, guide_seen, win_action, wifi, ios_firewall, ios_add])
         .setup(move |app_| {
             HANDLE.set(app_.handle().clone()).ok();
             if startup { set_startup(true); }
@@ -1006,7 +1028,7 @@ fn main() {
                     else if id == "quit" { quit_app(); }
                     else if let Some(s) = id.strip_prefix("t:") {
                         let s = s.to_string();
-                        let (running, tab) = { let a = app(); (a.procs.contains_key(&s), s_of(&a.cfg["phones"][&s]["tab"])) };
+                        let (running, tab) = { let a = app(); (a.procs.contains_key(&s) || a.ios.client.as_ref() == Some(&s), s_of(&a.cfg["phones"][&s]["tab"])) };
                         thread::spawn(move || if running { stop_mirror(&s) } else { start_mirror(&s, &tab) });
                     }
                 })

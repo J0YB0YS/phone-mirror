@@ -2448,7 +2448,7 @@ dependencies = [
 
 [[package]]
 name = "phone-mirror"
-version = "2.0.5"
+version = "2.1.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",

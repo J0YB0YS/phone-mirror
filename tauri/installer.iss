@@ -42,6 +42,7 @@ Type: files; Name: "{app}\vk_swiftshader_icd.json"
 [Files]
 Source: "..\stage\Phone Mirror.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\stage\scrcpy\*"; DestDir: "{app}\scrcpy"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\stage\iphone\*"; DestDir: "{app}\iphone"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\Phone Mirror"; Filename: "{app}\Phone Mirror.exe"; AppUserModelID: "dev.hooman.phonemirror"
@@ -59,6 +60,8 @@ var R: Integer;
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "Phone Mirror.exe"', '', SW_HIDE, ewWaitUntilTerminated, R);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM scrcpy.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM pm-iphone.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM airplay-bridge.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
   Exec(ExpandConstant('{app}\scrcpy\adb.exe'), 'kill-server', '', SW_HIDE, ewWaitUntilTerminated, R);
   Sleep(600);
 end;

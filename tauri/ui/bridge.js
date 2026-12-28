@@ -19,6 +19,8 @@
     removePhone: serial => inv('remove_phone', { serial }),
     setGlobal: patch => inv('set_global', { patch }),
     setLang: lang => inv('set_lang', { lang }),
+    iosFirewall: () => inv('ios_firewall'),
+    iosAdd: () => inv('ios_add'),
     guideSeen: () => inv('guide_seen'),
     wifi: o => inv('wifi', { pair: o.pair || '', code: o.code || '', connect: o.connect || '' }),
     win: what => inv('win_action', { what })
